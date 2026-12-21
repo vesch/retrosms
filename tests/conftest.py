@@ -52,13 +52,13 @@ class FakeWorker:
         self.failure = failure
         self.registered = registered
 
-    def send(self, numbers, text, timeout=None):
+    def send(self, numbers, text):
         if self.failure is not None:
             raise self.failure
         self.sent.append((tuple(numbers), text))
         return ["reference"]
 
-    def health(self, timeout=15.0):
+    def health(self):
         if self.failure is not None:
             raise self.failure
         return {

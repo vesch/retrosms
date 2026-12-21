@@ -20,7 +20,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 
@@ -40,22 +40,17 @@ _REGISTERED_STATES = ("HomeNetwork", "RoamingNetwork")
 #: up, so refusing is more honest — and cheaper — than queueing.
 _MAX_QUEUE = 32
 
-#: How many recently handled messages to remember, so that one which refuses
-#: to be deleted is not logged, archived and dispatched on every sweep.
+#: How many handled but not yet deleted messages to remember, so that one
+#: which cannot be deleted is not logged and archived again on every sweep.
 _HANDLED_MEMORY = 256
-
-#: /healthz is unauthenticated, so its answer is cached: otherwise anything
-#: polling it hard would fill the job queue and starve sends and the sweep.
-_HEALTH_TTL = 10.0
 
 
 class ModemWorker(threading.Thread):
     """Serialises every modem operation onto a single thread."""
 
-    def __init__(self, config, on_message=None):
+    def __init__(self, config):
         super().__init__(name="modem", daemon=True)
         self._config = config
-        self._on_message = on_message
         self._jobs: queue.Queue = queue.Queue(maxsize=_MAX_QUEUE)
         # Not "_stop": threading.Thread used that name itself before Python 3.13.
         self._stopping = threading.Event()
@@ -64,31 +59,29 @@ class ModemWorker(threading.Thread):
         self._last_error: str | None = None
         self._pin_refused = False
         self._handled: OrderedDict[str, None] = OrderedDict()
-        self._health_lock = threading.Lock()
-        self._health_cache: dict | None = None
-        self._health_at = 0.0
-        # Only when there is something to dispatch to: a gateway that merely
-        # archives its incoming messages should not carry an idle thread.
-        self._handlers = (
-            ThreadPoolExecutor(max_workers=1, thread_name_prefix="sms-handler")
-            if on_message is not None
-            else None
-        )
+        self._health: dict | None = None
 
     # -- called from request threads ---------------------------------------
 
-    def send(self, numbers, text: str, timeout: float | None = None):
+    def send(self, numbers, text: str):
         """Send ``text`` to every number, returning once the modem took it."""
-        timeout = timeout or self._config.send_timeout
-        return self._run(lambda machine: self._send(machine, numbers, text), timeout)
+        return self._run(
+            lambda machine: self._send(machine, numbers, text),
+            self._config.send_timeout,
+        )
 
-    def health(self, timeout: float = 15.0, max_age: float = _HEALTH_TTL) -> dict:
-        """Signal and registration, from cache when recent enough."""
-        with self._health_lock:
-            cached, measured_at = self._health_cache, self._health_at
-        if cached is not None and time.monotonic() - measured_at < max_age:
-            return cached
-        return self._run(self._health, timeout)
+    def health(self) -> dict:
+        """Signal and registration, as measured after the last sweep.
+
+        Never asks the modem, so /healthz can be called as often as anyone
+        likes without taking the modem away from sends.
+        """
+        health = self._health
+        if health is None:
+            raise ModemUnavailable(
+                f"the modem is not connected ({self._last_error or 'still starting'})"
+            )
+        return health
 
     @property
     def last_error(self) -> str | None:
@@ -104,12 +97,6 @@ class ModemWorker(threading.Thread):
         if self.is_alive():
             self.join(timeout=timeout)
         self._drain("the gateway is shutting down")
-        if self._handlers is not None:
-            # After the drain, deliberately. A handler blocked in send() is
-            # waiting on a job the drain has just failed, so it is free to
-            # finish; waiting for handlers before the drain would hang here
-            # for as long as that send's timeout.
-            self._handlers.shutdown(wait=True)
 
     def _run(self, work, timeout: float):
         if self._stopping.is_set() or not self.is_alive():
@@ -161,6 +148,7 @@ class ModemWorker(threading.Thread):
                     # be empty: otherwise steady request pressure would starve
                     # the sweep and let modem memory fill to its 20 messages.
                     self._poll_inbox()
+                    self._measure()
                     next_poll = time.monotonic() + self._config.receive_interval
                     continue
 
@@ -297,7 +285,9 @@ class ModemWorker(threading.Thread):
 
     def _disconnect(self) -> None:
         machine, self._machine = self._machine, None
+        self._health = None
         metrics.modem_connected.set(0)
+        metrics.registered.set(0)
         if machine is None:
             return
         try:
@@ -337,9 +327,18 @@ class ModemWorker(threading.Thread):
             self._archive("outbox", {"Number": number, "Text": text})
         return references
 
-    def _health(self, machine) -> dict:
-        signal = machine.GetSignalQuality()
-        network = machine.GetNetworkInfo()
+    def _measure(self) -> None:
+        """Read signal and registration for /healthz and the metrics."""
+        if self._machine is None:
+            return
+        try:
+            signal = self._machine.GetSignalQuality()
+            network = self._machine.GetNetworkInfo()
+        except Exception as exc:  # noqa: BLE001
+            # No answer is not "healthy": drop the old values.
+            self._health = None
+            self._note_failure(exc)
+            return
 
         percent = signal.get("SignalPercent")
         if percent is not None:
@@ -348,16 +347,12 @@ class ModemWorker(threading.Thread):
         registered = state in _REGISTERED_STATES
         metrics.registered.set(1 if registered else 0)
 
-        health = {
+        self._health = {
             "signal_percent": percent,
             "network_state": state,
             "network_code": network.get("NetworkCode"),
             "registered": registered,
         }
-        with self._health_lock:
-            self._health_cache = health
-            self._health_at = time.monotonic()
-        return health
 
     def _poll_inbox(self) -> None:
         if self._machine is None:
@@ -379,8 +374,6 @@ class ModemWorker(threading.Thread):
                     "SMS from %s at %s: %s", sms["Number"], sms["Date"], sms["Text"]
                 )
                 self._archive("inbox", sms)
-
-                self._dispatch(sms)
                 self._remember(key)
 
             try:
@@ -390,10 +383,10 @@ class ModemWorker(threading.Thread):
                 self._note_failure(exc)
                 return
             except Exception as exc:  # noqa: BLE001
-                # Leave this one for the next sweep but keep draining the
-                # others: one undeletable message must not stop the memory
-                # from emptying. The _handled set keeps it from being logged,
-                # archived and dispatched again every five seconds.
+                # Leave this one for the next sweep and go on with the others:
+                # one message that cannot be deleted must not keep the memory
+                # full. The key stays remembered, so the message is not
+                # logged and archived again on every sweep.
                 log.warning(
                     "could not delete the message from %s: %s", sms["Number"], exc
                 )
@@ -401,37 +394,6 @@ class ModemWorker(threading.Thread):
                 # Gone from the modem, so the key has done its job. Keeping it
                 # would hide a later message that happens to look the same.
                 self._handled.pop(key, None)
-
-    def _dispatch(self, sms: dict) -> None:
-        """Hand an incoming message to the handler, off this thread.
-
-        Never called inline. A handler for an SMS command will want to do slow
-        things -- call openHAB over HTTP, and very likely answer by SMS -- and
-        both are impossible here. Slow work inside the sweep stalls every send
-        for its duration, and :meth:`send` from this thread deadlocks outright:
-        it queues a job and waits for the modem thread to pick it up, which is
-        the thread already sitting inside the handler.
-
-        So handlers run on a thread of their own. One thread, not a pool, so
-        two messages arriving together are still handled in the order they
-        arrived -- for commands, "off" following "on" must not be able to
-        overtake it.
-        """
-        if self._on_message is None:
-            return
-
-        def run_handler() -> None:
-            try:
-                self._on_message(sms)
-            except Exception:  # noqa: BLE001 - a bad handler must not wedge us
-                log.exception("the incoming-message handler failed")
-
-        try:
-            self._handlers.submit(run_handler)
-        except RuntimeError:
-            # Submitted after shutdown: the gateway is going down anyway, and
-            # the message is already logged and archived.
-            log.warning("dropped an incoming message: the gateway is stopping")
 
     @staticmethod
     def _key(sms: dict) -> str:

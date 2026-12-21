@@ -5,11 +5,10 @@ files there instead of driving a serial port, so everything below the HTTP
 layer is the production path: the worker thread, its job queue, the real
 libGammu encoder, the inbox sweep, the archive. Only the radio is missing.
 
-Two details worth knowing before reading the fixtures. The connection is
-called ``none``, not ``dummy`` -- gammu picks the dummy phone for connection
-type ``GCT_NONE``. And a send leaves no trace in the phone directory, because
-the dummy driver accepts a message and drops it; what proves a send happened
-is the gateway's own outbox archive, written after libGammu reports success.
+Two things to know before reading the fixtures. The connection is called
+``none``, not ``dummy``. And the dummy driver accepts a sent message and drops
+it, so the proof of a send is the gateway's own outbox archive, which is
+written after libGammu reports success.
 """
 
 from __future__ import annotations
@@ -101,9 +100,9 @@ def build_config(directory, archive) -> Config:
     )
 
 
-def started(config, on_message=None) -> ModemWorker:
+def started(config) -> ModemWorker:
     """A worker connected to the dummy phone, or a failed assertion saying why."""
-    worker = ModemWorker(config, on_message=on_message)
+    worker = ModemWorker(config)
     worker.start()
     assert eventually(lambda: worker.connected), f"never connected: {worker.last_error}"
     return worker
@@ -180,9 +179,8 @@ def test_an_arriving_message_is_archived_and_then_deleted(gateway, phone):
     assert records[0]["text"] == "heater on"
     assert records[0]["number"] == SENDER
 
-    # Deleted from the phone, not merely read: the E352b holds 20 messages and
-    # stops receiving once full, so a message that is archived but left behind
-    # would be the bug this sweep exists to prevent.
+    # Deleted from the phone, not only read: a modem stops receiving when its
+    # memory is full.
     def inbox_is_empty():
         try:
             machine.GetNextSMS(Folder=0, Start=True)
@@ -210,9 +208,13 @@ def test_an_arriving_message_is_archived_once(gateway, phone):
 def test_healthz_reports_the_phone_as_registered(gateway):
     client, _archive, _worker = gateway
 
-    response = client.get("/healthz")
+    # The worker measures after its first sweep, a moment after connecting.
+    def healthy():
+        response = client.get("/healthz")
+        return response if response.status_code == 200 else None
 
-    assert response.status_code == 200
+    response = eventually(healthy)
+    assert response is not None, "the gateway never reported itself healthy"
     body = response.get_json()
     assert body["registered"] is True
     assert body["signal_percent"] == 42  # what the dummy phone always reports
@@ -272,65 +274,3 @@ def test_a_job_still_running_at_the_timeout_is_not_reported_as_unsent(gateway):
             worker._run(lambda _machine: release.wait(10), timeout=1.0)
     finally:
         release.set()
-
-
-# -- the incoming-message handler, which step 6 will hang commands off -------
-
-
-def test_a_handler_may_answer_by_sms_without_deadlocking(phone, tmp_path):
-    """The reason handlers do not run inline on the modem thread.
-
-    An SMS command will want to reply -- "heater on" deserves an answer. Called
-    inline from the sweep, ``send`` would queue a job and wait for the modem
-    thread to run it, while the modem thread sat inside this handler: a
-    deadlock broken only by the send timing out, once per message, forever.
-    """
-    machine, directory = phone
-    archive = tmp_path / "archive"
-    answered = threading.Event()
-    seen = {}
-
-    def handler(sms):
-        seen["thread"] = threading.current_thread().name
-        seen["text"] = sms["Text"]
-        worker.send([NUMBER], f"ack: {sms['Text']}")
-        answered.set()
-
-    worker = started(build_config(directory, archive), on_message=handler)
-    try:
-        deliver(machine, "heater on")
-
-        assert answered.wait(timeout=15), "the handler never finished; it deadlocked"
-        assert seen["text"] == "heater on"
-        assert seen["thread"] != "modem", "the handler ran on the modem thread"
-        assert [r["text"] for r in archived(archive / "outbox")] == ["ack: heater on"]
-    finally:
-        worker.shutdown()
-
-
-def test_a_handler_that_raises_does_not_stop_the_sweep(phone, tmp_path):
-    """A broken handler is a bug in someone's automation, not in the gateway."""
-    machine, directory = phone
-    archive = tmp_path / "archive"
-    called = threading.Event()
-
-    def handler(_sms):
-        called.set()
-        raise RuntimeError("the automation is misconfigured")
-
-    worker = started(build_config(directory, archive), on_message=handler)
-    try:
-        deliver(machine, "first")
-        assert called.wait(timeout=15)
-
-        # The sweep carried on: the second message is archived like the first,
-        # and both are gone from modem memory.
-        deliver(machine, "second")
-        texts = eventually(
-            lambda: sorted(r["text"] for r in archived(archive / "inbox"))
-            if len(archived(archive / "inbox")) == 2
-            else None
-        )
-        assert texts == ["first", "second"]
-    finally:
-        worker.shutdown()

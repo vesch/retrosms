@@ -79,7 +79,7 @@ def delete_sms(machine, sms: dict) -> None:
         machine.DeleteSMS(Folder=_FOLDER_ALL, Location=location)
 
 
-def encode_sms(text: str, number: str, smsc: str | None = None) -> list[dict]:
+def encode_sms(text: str, number: str) -> list[dict]:
     """Split ``text`` into ready-to-send parts addressed to ``number``.
 
     Cyrillic forces UCS-2, which costs 70 characters per part against 160 for
@@ -94,6 +94,7 @@ def encode_sms(text: str, number: str, smsc: str | None = None) -> list[dict]:
     messages = []
     for message in gammu.EncodeSMS(smsinfo):
         message["Number"] = number
-        message["SMSC"] = {"Number": smsc} if smsc else {"Location": 1}
+        # The message centre number stored on the SIM.
+        message["SMSC"] = {"Location": 1}
         messages.append(message)
     return messages

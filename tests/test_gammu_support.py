@@ -30,11 +30,6 @@ def test_a_short_cyrillic_message_is_one_part():
     assert len(encode_sms("тепло 21", "+9991234567")) == 1
 
 
-def test_the_smsc_defaults_to_the_one_on_the_sim():
+def test_the_smsc_is_the_one_on_the_sim():
     part = encode_sms("hi", "+9991234567")[0]
     assert part["SMSC"] == {"Location": 1}
-
-
-def test_an_explicit_smsc_is_used():
-    part = encode_sms("hi", "+9991234567", smsc="+9990000000")[0]
-    assert part["SMSC"] == {"Number": "+9990000000"}
