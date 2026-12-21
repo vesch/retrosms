@@ -1,0 +1,8 @@
+# Everything the tests need except python-gammu, which has to be compiled
+# against the libGammu built in the Dockerfile. The gammu-dependent tests skip
+# themselves when it is absent.
+flask
+waitress
+PyYAML
+prometheus-client
+pytest

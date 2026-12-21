@@ -1,0 +1,90 @@
+"""Configuration validation: the gateway must refuse to start unsafely."""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import TOKEN, make_config
+from retrosms.config import Config, ConfigError, token_hash
+
+BASE = {
+    "modem": {"device": "/dev/null"},
+    "groups": {"admin": ["+9991234567"]},
+    "clients": [
+        {"name": "a", "token_sha256": token_hash("t"), "groups": ["admin"]}
+    ],
+}
+
+
+def without(key, value=None):
+    raw = {**BASE}
+    if value is None:
+        raw.pop(key, None)
+    else:
+        raw[key] = value
+    return raw
+
+
+def test_a_token_matches_its_client():
+    config = make_config()
+    assert config.client_for_token(TOKEN).name == "alertmanager"
+
+
+def test_an_unknown_token_matches_nobody():
+    config = make_config()
+    assert config.client_for_token("wrong") is None
+    assert config.client_for_token("") is None
+
+
+def test_numbers_must_be_international():
+    with pytest.raises(ConfigError, match="international"):
+        Config.from_mapping(without("groups", {"admin": ["89991234567"]}))
+
+
+def test_a_group_needs_recipients():
+    with pytest.raises(ConfigError, match="no recipients"):
+        Config.from_mapping(without("groups", {"admin": []}))
+
+
+def test_no_clients_is_refused():
+    with pytest.raises(ConfigError, match="no clients"):
+        Config.from_mapping(without("clients", []))
+
+
+def test_a_client_cannot_refer_to_an_unknown_group():
+    raw = without("clients", [
+        {"name": "a", "token_sha256": token_hash("t"), "groups": ["nope"]}
+    ])
+    with pytest.raises(ConfigError, match="unknown group"):
+        Config.from_mapping(raw)
+
+
+def test_a_token_hash_must_look_like_one():
+    raw = without("clients", [
+        {"name": "a", "token_sha256": "plaintext", "groups": ["admin"]}
+    ])
+    with pytest.raises(ConfigError, match="SHA-256"):
+        Config.from_mapping(raw)
+
+
+def test_client_names_must_be_unique():
+    raw = without("clients", [
+        {"name": "a", "token_sha256": token_hash("t"), "groups": ["admin"]},
+        {"name": "a", "token_sha256": token_hash("u"), "groups": ["admin"]},
+    ])
+    with pytest.raises(ConfigError, match="unique"):
+        Config.from_mapping(raw)
+
+
+def test_a_device_is_required():
+    with pytest.raises(ConfigError, match="device"):
+        Config.from_mapping(without("modem", {}))
+
+
+def test_environment_overrides_the_device(monkeypatch):
+    monkeypatch.setenv("RETROSMS_DEVICE", "/dev/serial/by-id/modem")
+    assert Config.from_mapping(BASE).device == "/dev/serial/by-id/modem"
+
+
+def test_groups_resolve_to_numbers():
+    assert make_config().numbers("home") == ("+9991234567", "+9997654321")

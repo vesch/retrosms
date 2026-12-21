@@ -1,0 +1,54 @@
+# Example configuration. The real one lives in the compose project and is
+# mounted at /etc/retrosms/config.yaml (RETROSMS_CONFIG).
+#
+# A token hash is produced with:
+#     printf '%s' "$TOKEN" | sha256sum
+# The plain token goes to the client (Alertmanager, openHAB); only the hash
+# belongs here.
+
+modem:
+  # Pass the by-id path, never /dev/ttyUSBn: the numbers depend on the order
+  # devices were plugged in. The E352b exposes AT on if00 and if03 (PCUI);
+  # if02 is the diagnostic port and does not answer AT.
+  device: /dev/serial/by-id/usb-HUAWEI_HUAWEI_Mobile-if03-port0
+  connection: at115200
+  # The PIN must be QUOTED, and the gateway refuses to start otherwise: an
+  # unquoted 0123 is read by YAML as octal and becomes 83, which the SIM would
+  # reject — and three rejections PUK-lock the card for good.
+  # pin: "0123"              # or RETROSMS_PIN; omit when the SIM has no PIN
+  receive_interval: 5.0      # seconds between inbox sweeps
+  send_timeout: 60.0         # how long an HTTP request waits for the modem
+
+# Recipients never leave this file: clients address a group by name.
+# The numbers below use country code +999, which ITU keeps reserved and never
+# assigns, so copying this file unedited cannot text a stranger.
+groups:
+  admin:
+    - '+9991234567'
+  home:
+    - '+9991234567'
+    - '+9997654321'
+
+clients:
+  - name: alertmanager
+    token_sha256: 0000000000000000000000000000000000000000000000000000000000000000
+    groups: [admin]
+    max_per_hour: 20
+
+  - name: openhab
+    token_sha256: 1111111111111111111111111111111111111111111111111111111111111111
+    groups: [admin, home]
+    max_per_hour: 10
+
+# A ceiling for the whole gateway, so an alert loop cannot run up a bill.
+limits:
+  max_per_hour: 30
+  max_per_day: 100
+
+# Every incoming message is deleted from the modem after it is read, so this
+# archive and the log are the only copies that survive. Leave empty to disable.
+archive_path: /var/lib/retrosms/archive
+
+server:
+  host: 0.0.0.0
+  port: 5000

@@ -1,0 +1,15 @@
+retrosms
+Copyright 2026 Mikhail Gonchar
+
+This product includes software developed as part of sms-gammu-gateway by
+pajikos and contributors (https://github.com/pajikos/sms-gammu-gateway) and
+its maintained fork by bnutzer (https://github.com/bnutzer/sms-gammu-gateway),
+both licensed under the Apache License, Version 2.0.
+
+  * retrosms/gammu_support.py — reassembly, decoding, deletion and encoding of
+    messages through python-gammu. Originates in pajikos/sms-gammu-gateway and
+    was taken from the bnutzer fork. The message walk was rewritten; see the
+    module docstring.
+
+  * Dockerfile — the checksum-verified libGammu build stage, which the fork
+    added.
