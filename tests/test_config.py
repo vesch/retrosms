@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from conftest import TOKEN, make_config
@@ -136,3 +138,9 @@ def test_broken_yaml_is_a_config_error(tmp_path):
     path.write_text("modem: [unclosed", encoding="utf-8")
     with pytest.raises(ConfigError, match="cannot read"):
         Config.load(str(path))
+
+
+def test_the_example_configuration_loads():
+    example = Path(__file__).parent.parent / "config.example.yaml"
+    config = Config.load(str(example))
+    assert config.clients and config.groups

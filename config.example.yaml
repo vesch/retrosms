@@ -1,23 +1,23 @@
 # Example configuration. The gateway reads /etc/retrosms/config.yaml, or the
-# file named by RETROSMS_CONFIG.
+# file named by RETROSMS_CONFIG. It checks the file when it starts and refuses
+# to run if a required key is missing or a value is wrong.
 #
-# Make a token and its hash with:
-#     TOKEN=$(openssl rand -hex 32)
-#     printf '%s' "$TOKEN" | sha256sum
-# The plain token goes to the client; only the hash belongs here.
+# Keys marked "required" must be set; every other key shows its default.
 
 modem:
-  # Use the by-id path, never /dev/ttyUSBn: those numbers depend on the order
-  # devices were plugged in. A modem often has several ports and not all of
-  # them answer AT commands; on the Huawei E352b it is if00 and if03.
+  # Required (or set RETROSMS_DEVICE). Use the by-id path, never /dev/ttyUSBn:
+  # those numbers depend on the order devices were plugged in. A modem often
+  # has several ports and not all of them answer AT commands; on the Huawei
+  # E352b it is if00 and if03.
   device: /dev/serial/by-id/usb-HUAWEI_HUAWEI_Mobile-if03-port0
   connection: at115200
   receive_interval: 5.0      # seconds between inbox sweeps
   send_timeout: 60.0         # how long an HTTP request waits for the modem
 
-# Recipients never leave this file: clients address a group by name.
-# The numbers below use country code +999, which ITU keeps reserved and never
-# assigns, so copying this file unedited cannot text a stranger.
+# Required: at least one group, each with at least one number in international
+# form ("+" and digits). Clients address a group by name and never see the
+# numbers. The numbers below use country code +999, which is reserved and
+# never assigned, so this file cannot text a stranger if copied unedited.
 groups:
   admin:
     - '+9991234567'
@@ -25,14 +25,20 @@ groups:
     - '+9991234567'
     - '+9997654321'
 
+# Required: at least one client. Each needs a unique name, the SHA-256 hash of
+# its token, and a non-empty list of groups defined above. Make a token and
+# its hash with:
+#     TOKEN=$(openssl rand -hex 32)
+#     printf '%s' "$TOKEN" | sha256sum
+# The plain token goes to the client; only the hash belongs here.
 clients:
   - name: alertmanager
-    token_sha256: 0000000000000000000000000000000000000000000000000000000000000000
+    token_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
     groups: [admin]
-    max_per_hour: 20
+    max_per_hour: 20         # messages, counted per recipient; default 20
 
   - name: openhab
-    token_sha256: 1111111111111111111111111111111111111111111111111111111111111111
+    token_sha256: '1111111111111111111111111111111111111111111111111111111111111111'
     groups: [admin, home]
     max_per_hour: 10
 

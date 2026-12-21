@@ -94,10 +94,8 @@ TOKEN=$(openssl rand -hex 32)
 printf '%s' "$TOKEN" | sha256sum
 ```
 
-The gateway refuses to start on a configuration that cannot work: no clients
-defined at all, a client whose `groups` list is empty or names a group that
-does not exist, a recipient number not in international form, or a token stored
-as anything but a SHA-256 hash.
+The gateway checks the configuration when it starts and refuses to run with a
+wrong one. `config.example.yaml` marks the required keys.
 
 ## Running the tests
 
