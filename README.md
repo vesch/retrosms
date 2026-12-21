@@ -119,17 +119,15 @@ directory libGammu reads and writes real SMS backup files in. The worker
 thread, its queue, the encoder, the inbox sweep and the archive are all the
 production code there; only the radio is missing.
 
-## Why SMS
+## Background
 
-To get notifications out of a smart home and a home lab when the internet
-cannot carry them: during the mobile-internet shutdowns that have become
-routine in Russia, and at a countryside house where connectivity is poor at the
-best of times.
+The gateway was written to get notifications out of a smart home and a home lab
+when the internet cannot carry them: during the mobile-internet shutdowns that
+have become routine in Russia, and at a countryside house where connectivity is
+poor at the best of times.
 
-## The name
-
-A few ten-year-old 3G modems were lying around the house doing nothing. This
-project is what put them back to work — hence `retro`.
+A 3G modem from the early 2010s was lying around the house doing nothing. This
+project put it back to work — hence `retro`.
 
 ## Licence
 
