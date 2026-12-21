@@ -13,7 +13,7 @@ import logging
 from flask import Flask, Response, jsonify, request
 
 from . import alerts, metrics
-from .errors import ModemUnavailable
+from .errors import ModemTimeout, ModemUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +39,11 @@ def create_app(config, worker, limiter) -> Flask:
             return None
         return config.client_for_token(token.strip())
 
-    def deliver(group: str, text: str | None):
+    def bad_payload(message: str):
+        metrics.rejected.labels("bad_payload").inc()
+        return _error(message, 400)
+
+    def deliver(group: str, text):
         client = authenticated_client()
         if client is None:
             metrics.rejected.labels("unauthenticated").inc()
@@ -55,10 +59,10 @@ def create_app(config, worker, limiter) -> Flask:
             log.warning("client %s tried to send to group %s", client.name, group)
             return _error("this client may not send to that group", 403)
 
-        text = (text or "").strip()
+        text = text.strip() if isinstance(text, str) else ""
         if not text:
             metrics.rejected.labels("empty_text").inc()
-            return _error("a non-empty text is required", 400)
+            return _error("a non-empty text string is required", 400)
         if len(text) > MAX_TEXT:
             metrics.rejected.labels("too_long").inc()
             return _error(f"text exceeds {MAX_TEXT} characters", 413)
@@ -81,6 +85,12 @@ def create_app(config, worker, limiter) -> Flask:
             metrics.rejected.labels("modem_unavailable").inc()
             log.warning("send refused: %s", exc)
             return _error(str(exc), 503)
+        except ModemTimeout as exc:
+            # No refund: the modem is still working on it, so the message may
+            # yet go out.
+            metrics.rejected.labels("modem_timeout").inc()
+            log.warning("send not confirmed: %s", exc)
+            return _error(str(exc), 504)
         except Exception as exc:  # noqa: BLE001 - the modem refused it
             limiter.refund(client, count=len(numbers))
             metrics.rejected.labels("send_failed").inc()
@@ -95,19 +105,23 @@ def create_app(config, worker, limiter) -> Flask:
 
     @app.post("/message/<group>")
     def message(group):
-        payload = request.get_json(silent=True) or {}
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return bad_payload("a JSON object is required")
         return deliver(group, payload.get("text"))
 
     @app.post("/alertmanager/<group>")
     def alertmanager(group):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
-            # Without this, malformed JSON or a wrong content type becomes {},
-            # renders as "[UNKNOWN]", and is sent as a real, billed SMS — with
-            # a 200 telling the client all was well.
-            metrics.rejected.labels("bad_payload").inc()
-            return _error("a JSON object from Alertmanager is required", 400)
-        return deliver(group, alerts.render(payload))
+            # Without this check a broken body would render as "[UNKNOWN]"
+            # and go out as a real, paid SMS.
+            return bad_payload("a JSON object from Alertmanager is required")
+        try:
+            text = alerts.render(payload)
+        except ValueError as exc:
+            return bad_payload(f"not an Alertmanager payload: {exc}")
+        return deliver(group, text)
 
     @app.get("/healthz")
     def healthz():
@@ -117,9 +131,8 @@ def create_app(config, worker, limiter) -> Flask:
             return jsonify({"status": "unhealthy", "message": str(exc)}), 503
 
         if not health.get("registered"):
-            # A modem that is connected but unregistered fails every send. For
-            # a channel whose job is to report other channels' silence, saying
-            # "ok" here would be the worst possible lie.
+            # Connected but not registered: every send would fail, so this is
+            # not "ok".
             response = jsonify(
                 {"status": "unhealthy", "message": "not registered on a network", **health}
             )

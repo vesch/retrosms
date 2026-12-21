@@ -1,8 +1,8 @@
-# Everything the tests need except python-gammu, which has to be compiled
-# against the libGammu built in the Dockerfile. The gammu-dependent tests skip
-# themselves when it is absent.
-flask
-waitress
-PyYAML
-prometheus-client
-pytest
+# What the tests need: requirements.txt without python-gammu, plus pytest.
+# python-gammu needs libGammu, so the tests that use it skip themselves when it
+# is missing. Keep the versions the same as in requirements.txt.
+flask==3.1.3
+waitress==3.0.2
+PyYAML==6.0.5
+prometheus-client==0.27.0
+pytest==9.2.0

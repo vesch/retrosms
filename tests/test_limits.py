@@ -4,6 +4,7 @@ several recipients must consume every budget or none of them."""
 from __future__ import annotations
 
 from conftest import make_config
+from retrosms.config import Client
 from retrosms.limits import Limiter, SlidingWindow
 
 
@@ -64,3 +65,23 @@ def test_budgets_recover_with_time():
     assert limiter.check(openhab, now=0) is None
     assert limiter.check(openhab, now=10) == "global_hour"
     assert limiter.check(openhab, now=3601) is None
+
+
+def test_the_limiter_refunds_only_what_was_spent():
+    config = make_config(limits={"max_per_hour": 2, "max_per_day": 10})
+    limiter = Limiter(config)
+    client = config.clients[0]
+
+    assert limiter.check(client, now=0) is None
+    limiter.refund(client)
+    limiter.refund(client)  # nothing left to give back; must not go negative
+    assert limiter.check(client, now=0) is None
+    assert limiter.check(client, now=0) is None
+    assert limiter.check(client, now=0) == "global_hour"
+
+
+def test_an_unknown_client_is_refused_rather_than_unlimited():
+    config = make_config()
+    limiter = Limiter(config)
+    stranger = Client(name="nobody", token_sha256="0" * 64, groups=("admin",), max_per_hour=5)
+    assert limiter.check(stranger) == "unknown_client"

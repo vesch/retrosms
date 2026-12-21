@@ -1,8 +1,27 @@
-"""Squeezing an Alertmanager payload into a message worth paying for."""
+"""Rendering an Alertmanager payload into one short message."""
 
 from __future__ import annotations
 
-from retrosms.alerts import render
+import pytest
+
+from retrosms.alerts import DEFAULT_LIMIT, render
+
+
+def test_a_long_status_cannot_break_the_length_limit():
+    payload = {"status": "x" * 500, "alerts": []}
+    assert len(render(payload)) <= DEFAULT_LIMIT
+
+    payload = {"status": "y" * 500, "alerts": [{"labels": {"alertname": "A"}}]}
+    assert len(render(payload)) <= DEFAULT_LIMIT
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"alerts": "many"}, {"alerts": [1]}, {"alerts": [{"labels": "Leak"}]}],
+)
+def test_a_payload_of_the_wrong_shape_is_refused(payload):
+    with pytest.raises(ValueError):
+        render(payload)
 
 
 def alert(name, instance=None, summary=None):

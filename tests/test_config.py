@@ -88,3 +88,74 @@ def test_environment_overrides_the_device(monkeypatch):
 
 def test_groups_resolve_to_numbers():
     assert make_config().numbers("home") == ("+9991234567", "+9997654321")
+
+
+def with_modem(**modem) -> dict:
+    return {**BASE, "modem": {**BASE["modem"], **modem}}
+
+
+# -- the PIN: a wrong one can lock the SIM for good ---------------------------
+
+
+def test_an_unquoted_pin_is_refused_rather_than_sent_to_the_sim():
+    # YAML reads an unquoted 0123 as octal 83. Three wrong PINs lock the SIM,
+    # and the reconnect loop would spend all three within seconds.
+    with pytest.raises(ConfigError, match="quoted"):
+        Config.from_mapping(with_modem(pin=83))
+
+
+def test_a_quoted_pin_keeps_its_leading_zero():
+    assert Config.from_mapping(with_modem(pin="0123")).pin == "0123"
+
+
+def test_a_pin_with_non_digits_is_refused():
+    with pytest.raises(ConfigError, match="digits"):
+        Config.from_mapping(with_modem(pin="12a4"))
+
+
+def test_no_pin_is_fine():
+    assert Config.from_mapping(BASE).pin is None
+
+
+# -- values that would quietly disable the gateway ----------------------------
+
+
+def test_a_zero_send_timeout_is_refused():
+    # Every send would fail at once with 503, before the modem is asked.
+    with pytest.raises(ConfigError, match="send_timeout"):
+        Config.from_mapping(with_modem(send_timeout=0))
+
+
+def test_a_zero_client_allowance_is_refused():
+    raw = {**BASE, "clients": [{**BASE["clients"][0], "max_per_hour": 0}]}
+    with pytest.raises(ConfigError, match="max_per_hour"):
+        Config.from_mapping(raw)
+
+
+# -- a wrong type is a configuration error, not a traceback -------------------
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        ["not", "a", "mapping"],
+        {**BASE, "limits": [30]},
+        {**BASE, "limits": {"max_per_hour": "many"}},
+        {**BASE, "modem": {"device": "/dev/null", "send_timeout": "soon"}},
+        {**BASE, "server": {"port": "http"}},
+        {**BASE, "groups": {"admin": "+9991234567"}},
+        {**BASE, "clients": "alertmanager"},
+        {**BASE, "clients": ["alertmanager"]},
+        {**BASE, "clients": [{**BASE["clients"][0], "groups": "admin"}]},
+    ],
+)
+def test_a_wrong_type_is_a_config_error(raw):
+    with pytest.raises(ConfigError):
+        Config.from_mapping(raw)
+
+
+def test_broken_yaml_is_a_config_error(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("modem: [unclosed", encoding="utf-8")
+    with pytest.raises(ConfigError, match="cannot read"):
+        Config.load(str(path))

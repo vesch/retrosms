@@ -1,8 +1,10 @@
 # The gammu build stage is taken from bnutzer/sms-gammu-gateway (Apache-2.0),
 # see NOTICE. Alpine ships no current libGammu, and python-gammu has to be
 # compiled against the same version, so gammu is built from a release tarball
-# whose checksum is verified — the house rule for every downloaded binary.
-FROM python:3-alpine AS gammu-builder
+# whose checksum is verified.
+ARG PYTHON_VERSION=3.15
+
+FROM python:${PYTHON_VERSION}-alpine AS gammu-builder
 
 # Keep in lockstep with python-gammu in requirements.txt. The checksum is in
 # the release list at https://github.com/gammu/gammu/releases/tag/${GAMMU_VERSION}
@@ -32,7 +34,7 @@ RUN cmake -G Ninja -B build \
 	&& cmake --install build --prefix=/gammu-install
 
 
-FROM python:3-alpine AS base
+FROM python:${PYTHON_VERSION}-alpine AS base
 
 RUN apk add --no-cache pkgconfig libusb gettext curl
 
@@ -41,14 +43,14 @@ COPY --from=gammu-builder /gammu-install/lib/ /usr/lib/
 COPY --from=gammu-builder /gammu-install/include/ /usr/include/
 
 
-# Never shipped: a stage CI builds so the gammu-dependent tests run against the
-# same libGammu the final image carries. The build fails if they do.
+# Not shipped. This stage runs the tests against the same libGammu the final
+# image carries, and the build fails if a test fails.
 FROM base AS test
 
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
 RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
-    && pip install --no-cache-dir -r requirements.txt pytest \
+    && pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt \
     && apk del .build-deps
 
 COPY pytest.ini .
@@ -61,14 +63,12 @@ FROM base AS final
 
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
-ARG IMAGE_CREATED=unknown
 
 LABEL org.opencontainers.image.title="retrosms" \
-      org.opencontainers.image.description="HTTP front end for a GSM modem: send and receive SMS over JSON" \
+      org.opencontainers.image.description="HTTP front end for a GSM modem: POST JSON, send an SMS" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
-      org.opencontainers.image.revision="${IMAGE_REVISION}" \
-      org.opencontainers.image.created="${IMAGE_CREATED}"
+      org.opencontainers.image.revision="${IMAGE_REVISION}"
 
 WORKDIR /app
 COPY requirements.txt .
@@ -76,14 +76,19 @@ RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
     && pip install --no-cache-dir -r requirements.txt \
     && apk del .build-deps
 
+# COPY keeps the file modes of the checkout, which a strict umask may have
+# closed to the non-root user below.
 COPY retrosms/ /app/retrosms/
+RUN chmod -R a+rX /app
 
-# 20 is Alpine's dialout group, which owns the serial device. The container
-# needs no root: with the device passed in, cap_drop ALL and a read-only root
-# filesystem are enough — set those in the compose project, not here.
+# The serial device usually belongs to the dialout group. Alpine's dialout is
+# GID 20, the same as on Debian and Ubuntu; on a host where it differs, pass
+# the device's group with --group-add. The container needs no root, no
+# capabilities and no writable root filesystem.
 RUN addgroup -g 3000 retrosms \
     && adduser -D -u 3000 -G retrosms retrosms \
-    && addgroup retrosms dialout
+    && addgroup retrosms dialout \
+    && install -d -o retrosms -g retrosms /var/lib/retrosms
 USER retrosms
 
 ENV PYTHONUNBUFFERED=1 \

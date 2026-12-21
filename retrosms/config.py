@@ -59,10 +59,7 @@ class Config:
     listen_port: int
 
     def numbers(self, group: str) -> tuple[str, ...]:
-        try:
-            return self.groups[group]
-        except KeyError:
-            raise KeyError(group) from None
+        return self.groups[group]
 
     def client_for_token(self, token: str) -> Client | None:
         """Return the client owning ``token``, comparing hashes in constant time."""
@@ -80,20 +77,24 @@ class Config:
         try:
             with open(path, encoding="utf-8") as handle:
                 raw = yaml.safe_load(handle) or {}
-        except OSError as exc:
+        except (OSError, yaml.YAMLError) as exc:
             raise ConfigError(f"cannot read {path}: {exc}") from exc
         return cls.from_mapping(raw)
 
     @classmethod
     def from_mapping(cls, raw: Mapping) -> "Config":
-        modem = raw.get("modem") or {}
-        limits = raw.get("limits") or {}
-        server = raw.get("server") or {}
+        if not isinstance(raw, Mapping):
+            raise ConfigError("the configuration must be a mapping")
+        modem = _section(raw, "modem")
+        limits = _section(raw, "limits")
+        server = _section(raw, "server")
 
         groups = {}
-        for name, numbers in (raw.get("groups") or {}).items():
+        for name, numbers in _section(raw, "groups").items():
             if not numbers:
                 raise ConfigError(f"group {name!r} has no recipients")
+            if not isinstance(numbers, list):
+                raise ConfigError(f"group {name!r} must be a list of numbers")
             for number in numbers:
                 if not E164.match(str(number)):
                     raise ConfigError(
@@ -103,11 +104,20 @@ class Config:
         if not groups:
             raise ConfigError("no recipient groups configured")
 
+        entries = raw.get("clients") or []
+        if not isinstance(entries, list):
+            raise ConfigError("clients must be a list")
+
         clients = []
-        for entry in raw.get("clients") or []:
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                raise ConfigError("each client must be a mapping")
             name = str(entry.get("name") or "")
             digest = str(entry.get("token_sha256") or "").lower()
-            allowed = tuple(str(group) for group in entry.get("groups") or ())
+            allowed = entry.get("groups") or []
+            if not isinstance(allowed, list):
+                raise ConfigError(f"client {name!r}: groups must be a list")
+            allowed = tuple(str(group) for group in allowed)
             if not name:
                 raise ConfigError("a client has no name")
             if not _SHA256_HEX.match(digest):
@@ -140,26 +150,28 @@ class Config:
             pin=_pin(modem.get("pin")),
             groups=groups,
             clients=tuple(clients),
-            max_per_hour=int(limits.get("max_per_hour", 30)),
-            max_per_day=int(limits.get("max_per_day", 100)),
-            receive_interval=float(modem.get("receive_interval", 5.0)),
-            send_timeout=float(modem.get("send_timeout", 60.0)),
-            archive_path=(raw.get("archive_path") or None),
+            max_per_hour=_positive(limits.get("max_per_hour", 30), "limits.max_per_hour"),
+            max_per_day=_positive(limits.get("max_per_day", 100), "limits.max_per_day"),
+            receive_interval=_seconds(
+                modem.get("receive_interval", 5.0), "modem.receive_interval"
+            ),
+            # Zero would make every send fail at once, before the modem is asked.
+            send_timeout=_seconds(modem.get("send_timeout", 60.0), "modem.send_timeout"),
+            archive_path=str(raw.get("archive_path") or "") or None,
             listen_host=str(server.get("host", "0.0.0.0")),
-            listen_port=int(server.get("port", 5000)),
+            listen_port=_positive(server.get("port", 5000), "server.port"),
         )
 
         if not config.device:
             raise ConfigError("modem.device (or RETROSMS_DEVICE) is required")
-        if config.max_per_hour < 1 or config.max_per_day < 1:
-            raise ConfigError("global limits must be positive")
-        if config.receive_interval <= 0:
-            raise ConfigError("modem.receive_interval must be positive")
-        if config.send_timeout <= 0:
-            # A zero timeout makes every send fail instantly with 503, without
-            # the modem ever being asked.
-            raise ConfigError("modem.send_timeout must be positive")
         return config
+
+
+def _section(raw: Mapping, key: str) -> Mapping:
+    value = raw.get(key) or {}
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{key} must be a mapping")
+    return value
 
 
 def _positive(value, what: str) -> int:
@@ -169,6 +181,16 @@ def _positive(value, what: str) -> int:
         raise ConfigError(f"{what} must be a whole number") from None
     if number < 1:
         raise ConfigError(f"{what} must be at least 1")
+    return number
+
+
+def _seconds(value, what: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{what} must be a number") from None
+    if number <= 0:
+        raise ConfigError(f"{what} must be positive")
     return number
 
 

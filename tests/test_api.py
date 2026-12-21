@@ -6,7 +6,7 @@ import pytest
 
 from conftest import OTHER_TOKEN, TOKEN, FakeWorker, auth, make_config
 from retrosms.api import MAX_TEXT, create_app
-from retrosms.errors import ModemUnavailable
+from retrosms.errors import ModemTimeout, ModemUnavailable
 from retrosms.limits import Limiter
 
 
@@ -119,7 +119,81 @@ def test_healthz_is_503_when_the_modem_is_down():
     assert app.test_client().get("/healthz").status_code == 503
 
 
+def test_healthz_is_unhealthy_when_the_modem_is_not_registered():
+    config = make_config()
+    worker = FakeWorker(registered=False)
+    http = create_app(config, worker, Limiter(config)).test_client()
+
+    response = http.get("/healthz")
+    assert response.status_code == 503
+    assert response.get_json()["network_state"] == "NoNetwork"
+
+
 def test_metrics_are_exposed(client):
     response = client.get("/metrics")
     assert response.status_code == 200
     assert b"retrosms_modem_connected" in response.data
+
+
+# -- a bad body is a 400 and sends nothing ------------------------------------
+
+
+@pytest.mark.parametrize("body", [b"not json", b"", b"[1,2,3]", b'"text"', b'{"text": 123}'])
+def test_a_malformed_message_sends_nothing(client, worker, body):
+    response = client.post(
+        "/message/admin", data=body, content_type="application/json", headers=auth(TOKEN)
+    )
+    assert response.status_code == 400
+    assert worker.sent == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"",
+        b"[1,2,3]",
+        b'{"alerts": "many"}',
+        b'{"alerts": [1]}',
+        b'{"alerts": [{"labels": "Leak"}]}',
+    ],
+)
+def test_a_malformed_alertmanager_payload_sends_nothing(client, worker, body):
+    response = client.post(
+        "/alertmanager/admin", data=body, content_type="application/json", headers=auth(TOKEN)
+    )
+    assert response.status_code == 400
+    assert worker.sent == []
+
+
+# -- the budget is spent only on messages that may have gone out --------------
+
+
+def test_a_failed_send_refunds_the_budget():
+    config = make_config(limits={"max_per_hour": 3, "max_per_day": 3})
+    worker = FakeWorker(failure=ModemUnavailable("modem is down"))
+    http = create_app(config, worker, Limiter(config)).test_client()
+
+    for _ in range(5):
+        response = http.post("/message/admin", json={"text": "hi"}, headers=auth(TOKEN))
+        assert response.status_code == 503
+
+    # The modem comes back. Without the refund the daily cap would be used up
+    # and this would be a 429, which Alertmanager does not retry.
+    worker.failure = None
+    assert http.post(
+        "/message/admin", json={"text": "hi"}, headers=auth(TOKEN)
+    ).status_code == 200
+
+
+def test_a_send_that_timed_out_while_running_is_504_and_not_refunded():
+    config = make_config(limits={"max_per_hour": 2, "max_per_day": 10})
+    worker = FakeWorker(failure=ModemTimeout("the modem is still working"))
+    http = create_app(config, worker, Limiter(config)).test_client()
+
+    codes = [
+        http.post("/message/admin", json={"text": "hi"}, headers=auth(TOKEN)).status_code
+        for _ in range(3)
+    ]
+    # Each of the first two may still be delivered, so both stay counted.
+    assert codes == [504, 504, 429]

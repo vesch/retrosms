@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import sys
 
 from waitress import serve
@@ -14,6 +15,11 @@ from .limits import Limiter
 from .modem import ModemWorker
 
 log = logging.getLogger("retrosms")
+
+
+def _stop_on_sigterm(_signum, _frame) -> None:
+    # waitress stops cleanly on KeyboardInterrupt, which is what Ctrl-C raises.
+    raise KeyboardInterrupt
 
 
 def main() -> int:
@@ -27,6 +33,11 @@ def main() -> int:
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
+
+    # In a container this process is PID 1, and the kernel does not deliver
+    # SIGTERM to PID 1 unless it has a handler: "docker stop" would wait for
+    # its timeout and then kill the process.
+    signal.signal(signal.SIGTERM, _stop_on_sigterm)
 
     worker = ModemWorker(config)
     worker.start()

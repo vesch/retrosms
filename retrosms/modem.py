@@ -27,7 +27,7 @@ from datetime import datetime
 import gammu
 
 from . import metrics
-from .errors import ModemUnavailable
+from .errors import ModemTimeout, ModemUnavailable
 from .gammu_support import delete_sms, encode_sms, retrieve_all_sms
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,8 @@ class ModemWorker(threading.Thread):
         self._config = config
         self._on_message = on_message
         self._jobs: queue.Queue = queue.Queue(maxsize=_MAX_QUEUE)
-        self._stop = threading.Event()
+        # Not "_stop": threading.Thread used that name itself before Python 3.13.
+        self._stopping = threading.Event()
         self._machine = None
         self._backoff = _RECONNECT_MIN
         self._last_error: str | None = None
@@ -99,7 +100,7 @@ class ModemWorker(threading.Thread):
 
     def shutdown(self, timeout: float = 10.0) -> None:
         """Stop the thread and fail anything still waiting on it."""
-        self._stop.set()
+        self._stopping.set()
         if self.is_alive():
             self.join(timeout=timeout)
         self._drain("the gateway is shutting down")
@@ -111,8 +112,14 @@ class ModemWorker(threading.Thread):
             self._handlers.shutdown(wait=True)
 
     def _run(self, work, timeout: float):
-        if self._stop.is_set() or not self.is_alive():
+        if self._stopping.is_set() or not self.is_alive():
             raise ModemUnavailable("the modem worker is not running")
+        if not self.connected:
+            # Refuse now. A queued job would hold its HTTP thread until the
+            # timeout, and the modem may stay away much longer than that.
+            raise ModemUnavailable(
+                f"the modem is not connected ({self._last_error or 'still starting'})"
+            )
 
         future: Future = Future()
         deadline = time.monotonic() + timeout
@@ -127,17 +134,24 @@ class ModemWorker(threading.Thread):
         try:
             return future.result(timeout=timeout)
         except FutureTimeout:
-            future.cancel()
-            raise ModemUnavailable(
-                f"modem did not answer within {timeout:.0f}s"
-            ) from None
+            pass
+
+        if future.cancel():
+            raise ModemUnavailable(f"modem did not answer within {timeout:.0f}s")
+        if future.done():
+            # It finished between the timeout and the cancel.
+            return future.result()
+        # The job is running and cannot be stopped, so nobody knows how it
+        # will end. A different error, because the caller must not treat this
+        # as "nothing was sent".
+        raise ModemTimeout(f"the modem is still working after {timeout:.0f}s")
 
     # -- the worker thread --------------------------------------------------
 
     def run(self) -> None:
         next_poll = 0.0
         try:
-            while not self._stop.is_set():
+            while not self._stopping.is_set():
                 if self._machine is None and not self._connect():
                     continue
 
@@ -213,7 +227,7 @@ class ModemWorker(threading.Thread):
             log.warning(
                 "modem not ready (%s); retrying in %.0fs", self._last_error, self._backoff
             )
-            self._stop.wait(self._backoff)
+            self._stopping.wait(self._backoff)
             self._backoff = min(self._backoff * 2, _RECONNECT_MAX)
             return False
 
@@ -383,6 +397,10 @@ class ModemWorker(threading.Thread):
                 log.warning(
                     "could not delete the message from %s: %s", sms["Number"], exc
                 )
+            else:
+                # Gone from the modem, so the key has done its job. Keeping it
+                # would hide a later message that happens to look the same.
+                self._handled.pop(key, None)
 
     def _dispatch(self, sms: dict) -> None:
         """Hand an incoming message to the handler, off this thread.

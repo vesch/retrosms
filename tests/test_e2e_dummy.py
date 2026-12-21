@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime
 
 import pytest
 
@@ -24,6 +25,7 @@ gammu = pytest.importorskip("gammu")
 
 from retrosms.api import create_app  # noqa: E402  (after importorskip)
 from retrosms.config import Config, token_hash  # noqa: E402
+from retrosms.errors import ModemTimeout, ModemUnavailable  # noqa: E402
 from retrosms.limits import Limiter  # noqa: E402
 from retrosms.modem import ModemWorker  # noqa: E402
 
@@ -123,18 +125,19 @@ def gateway(phone, tmp_path):
         worker.shutdown()
 
 
-def deliver(machine, text: str, number: str = SENDER) -> None:
+def deliver(machine, text: str, number: str = SENDER, when=None) -> None:
     """Put a message in the phone's inbox, the way the network would."""
-    machine.AddSMS(
-        {
-            "Text": text,
-            "SMSC": {"Location": 1},
-            "Number": number,
-            "Folder": 1,
-            "State": "UnRead",
-            "Class": -1,
-        }
-    )
+    sms = {
+        "Text": text,
+        "SMSC": {"Location": 1},
+        "Number": number,
+        "Folder": 1,
+        "State": "UnRead",
+        "Class": -1,
+    }
+    if when is not None:
+        sms["DateTime"] = when
+    machine.AddSMS(sms)
 
 
 def auth():
@@ -213,6 +216,62 @@ def test_healthz_reports_the_phone_as_registered(gateway):
     body = response.get_json()
     assert body["registered"] is True
     assert body["signal_percent"] == 42  # what the dummy phone always reports
+
+
+def test_the_same_text_arriving_twice_is_handled_twice(gateway, phone):
+    """The memory of handled messages must not outlive the message."""
+    machine, _directory = phone
+    _client, archive, _worker = gateway
+    # The same sender, text and timestamp: nothing tells the two apart.
+    when = datetime(2026, 1, 2, 3, 4, 5)
+
+    deliver(machine, "ping", when=when)
+    assert eventually(lambda: len(archived(archive / "inbox")) == 1)
+
+    deliver(machine, "ping", when=when)
+    assert eventually(lambda: len(archived(archive / "inbox")) == 2), (
+        "the second message was deleted without being archived"
+    )
+
+
+# -- what a caller is told when the modem cannot answer ----------------------
+
+
+def test_a_send_is_refused_at_once_when_the_modem_is_away(tmp_path):
+    """No waiting for the timeout: the modem may be gone for hours."""
+    config = Config.from_mapping(
+        {
+            "modem": {"device": str(tmp_path / "no-such-port"), "connection": "at115200"},
+            "groups": {"admin": [NUMBER]},
+            "clients": [
+                {"name": "tests", "token_sha256": token_hash(TOKEN), "groups": ["admin"]}
+            ],
+        }
+    )
+    worker = ModemWorker(config)
+    worker.start()
+    try:
+        began = time.monotonic()
+        with pytest.raises(ModemUnavailable, match="not connected"):
+            worker.send([NUMBER], "anyone there?")
+        assert time.monotonic() - began < 2
+    finally:
+        worker.shutdown()
+    assert not worker.is_alive()
+
+
+def test_a_job_still_running_at_the_timeout_is_not_reported_as_unsent(gateway):
+    """It cannot be stopped, so the caller must not hear "nothing was sent"."""
+    _client, _archive, worker = gateway
+
+    release = threading.Event()
+    try:
+        # Long enough for the worker to start the job, far too short for the
+        # job to finish.
+        with pytest.raises(ModemTimeout):
+            worker._run(lambda _machine: release.wait(10), timeout=1.0)
+    finally:
+        release.set()
 
 
 # -- the incoming-message handler, which step 6 will hang commands off -------

@@ -1,7 +1,7 @@
-# python-gammu is compiled against the libGammu built in the Dockerfile, and
-# the two versions are coupled, so both are pinned exactly and bumped together.
+# python-gammu is compiled against the libGammu built in the Dockerfile, so
+# change the two versions together.
 python-gammu==3.4.1
-flask
-waitress
-PyYAML
-prometheus-client
+flask==3.1.3
+waitress==3.0.2
+PyYAML==6.0.5
+prometheus-client==0.27.0
