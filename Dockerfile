@@ -71,7 +71,7 @@ ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 
 LABEL org.opencontainers.image.title="retrosms" \
-      org.opencontainers.image.description="HTTP front end for a GSM modem: POST JSON, send an SMS" \
+      org.opencontainers.image.description="An HTTP gateway for sending SMS through a GSM modem" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${IMAGE_REVISION}"
