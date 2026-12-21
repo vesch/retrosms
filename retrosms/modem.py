@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import queue
-import re
 import threading
 import time
 from collections import OrderedDict
@@ -373,24 +372,19 @@ class ModemWorker(threading.Thread):
             self._handled.popitem(last=False)
 
     def _archive(self, direction: str, sms: dict) -> None:
-        """Best-effort copy on disk; never blocks sending or receiving."""
+        """Append a copy to ``<direction>.jsonl``; a failure is only logged."""
         path = self._config.archive_path
         if not path:
             return
+        record = {
+            "archived_at": datetime.now().astimezone().isoformat(),
+            "number": sms.get("Number"),
+            "text": sms.get("Text"),
+            "date": sms.get("Date"),
+        }
         try:
-            folder = os.path.join(path, direction)
-            os.makedirs(folder, exist_ok=True)
-            now = datetime.now()
-            number = re.sub(r"[^0-9A-Za-z+]", "_", str(sms.get("Number") or "unknown"))
-            name = f"{now.strftime('%Y%m%d-%H%M%S-%f')}-{number}.json"
-            record = {
-                "direction": direction,
-                "archived_at": now.isoformat(),
-                "number": sms.get("Number"),
-                "text": sms.get("Text"),
-                "date": sms.get("Date"),
-            }
-            with open(os.path.join(folder, name), "w", encoding="utf-8") as handle:
-                json.dump(record, handle, ensure_ascii=False, indent=2)
+            os.makedirs(path, exist_ok=True)
+            with open(os.path.join(path, f"{direction}.jsonl"), "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
         except Exception as exc:  # noqa: BLE001
             log.warning("could not archive the %s message: %s", direction, exc)

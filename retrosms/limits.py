@@ -2,8 +2,8 @@
 
 Two things are being defended against: an alert loop that would send hundreds
 of messages, and the bill that follows it. A per-client hourly allowance keeps
-one misbehaving client from spending everyone's budget; a global hourly and
-daily cap bounds the damage when several misbehave at once.
+one misbehaving client from spending everyone's budget; a daily cap for the
+whole gateway bounds the damage when several misbehave at once.
 """
 
 from __future__ import annotations
@@ -54,7 +54,6 @@ class Limiter:
 
     def __init__(self, config):
         self._lock = threading.Lock()
-        self._global_hour = SlidingWindow(config.max_per_hour, 3600)
         self._global_day = SlidingWindow(config.max_per_day, 86400)
         self._per_client = {
             client.name: SlidingWindow(client.max_per_hour, 3600)
@@ -100,6 +99,5 @@ class Limiter:
     def _windows(self, client) -> list[tuple[str, SlidingWindow]]:
         return [
             ("client", self._per_client[client.name]),
-            ("global_hour", self._global_hour),
             ("global_day", self._global_day),
         ]

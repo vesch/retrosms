@@ -1,6 +1,5 @@
-# python-gammu is compiled against the libGammu built in the Dockerfile, so
-# change the two versions together.
-python-gammu==3.4.1
+# python-gammu is not here: it must match the libGammu built in the Dockerfile,
+# so its version is set there.
 flask==3.1.3
 waitress==3.0.2
 PyYAML==6.0.5

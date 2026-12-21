@@ -117,7 +117,7 @@ def test_a_zero_client_allowance_is_refused():
     [
         ["not", "a", "mapping"],
         {**BASE, "limits": [30]},
-        {**BASE, "limits": {"max_per_hour": "many"}},
+        {**BASE, "limits": {"max_per_day": "many"}},
         {**BASE, "modem": {"device": "/dev/null", "send_timeout": "soon"}},
         {**BASE, "server": {"port": "http"}},
         {**BASE, "groups": {"admin": "+9991234567"}},

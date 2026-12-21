@@ -49,11 +49,11 @@ def eventually(predicate, timeout: float = 10.0, interval: float = 0.05):
     return None
 
 
-def archived(folder):
-    """Every record in one direction of the archive, oldest first."""
-    if not folder.is_dir():
+def archived(path):
+    """Every record in one file of the archive, oldest first."""
+    if not path.is_file():
         return []
-    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(folder.iterdir())]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def build_config(directory, archive) -> Config:
                     "max_per_hour": 100,
                 }
             ],
-            "limits": {"max_per_hour": 1000, "max_per_day": 1000},
+            "limits": {"max_per_day": 1000},
             "archive_path": str(archive),
         }
     )
@@ -151,7 +151,7 @@ def test_a_posted_message_travels_through_libgammu(gateway):
     assert response.status_code == 200
     assert response.get_json()["recipients"] == 1
 
-    records = archived(archive / "outbox")
+    records = archived(archive / "outbox.jsonl")
     assert [record["text"] for record in records] == ["the pump is dry"]
     assert records[0]["number"] == NUMBER
 
@@ -164,7 +164,7 @@ def test_cyrillic_survives_the_whole_path(gateway):
     response = client.post("/message/admin", json={"text": text}, headers=auth())
 
     assert response.status_code == 200
-    assert [record["text"] for record in archived(archive / "outbox")] == [text]
+    assert [record["text"] for record in archived(archive / "outbox.jsonl")] == [text]
 
 
 def test_an_arriving_message_is_archived_and_then_deleted(gateway, phone):
@@ -174,7 +174,7 @@ def test_an_arriving_message_is_archived_and_then_deleted(gateway, phone):
 
     deliver(machine, "heater on")
 
-    records = eventually(lambda: archived(archive / "inbox"))
+    records = eventually(lambda: archived(archive / "inbox.jsonl"))
     assert records, "the sweep never archived the message"
     assert records[0]["text"] == "heater on"
     assert records[0]["number"] == SENDER
@@ -197,12 +197,11 @@ def test_an_arriving_message_is_archived_once(gateway, phone):
     _client, archive, _worker = gateway
 
     deliver(machine, "garage door open")
-    assert eventually(lambda: archived(archive / "inbox"))
+    assert eventually(lambda: archived(archive / "inbox.jsonl"))
 
-    # Several sweeps' worth of waiting: a duplicate would show up as a second
-    # file, since each archive record gets its own timestamped name.
+    # Long enough for several sweeps: a duplicate would be a second record.
     time.sleep(1.0)
-    assert len(archived(archive / "inbox")) == 1
+    assert len(archived(archive / "inbox.jsonl")) == 1
 
 
 def test_healthz_reports_the_phone_as_registered(gateway):
@@ -228,10 +227,10 @@ def test_the_same_text_arriving_twice_is_handled_twice(gateway, phone):
     when = datetime(2026, 1, 2, 3, 4, 5)
 
     deliver(machine, "ping", when=when)
-    assert eventually(lambda: len(archived(archive / "inbox")) == 1)
+    assert eventually(lambda: len(archived(archive / "inbox.jsonl")) == 1)
 
     deliver(machine, "ping", when=when)
-    assert eventually(lambda: len(archived(archive / "inbox")) == 2), (
+    assert eventually(lambda: len(archived(archive / "inbox.jsonl")) == 2), (
         "the second message was deleted without being archived"
     )
 

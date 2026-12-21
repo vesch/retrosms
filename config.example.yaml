@@ -36,13 +36,14 @@ clients:
     groups: [admin, home]
     max_per_hour: 10
 
-# A ceiling for the whole gateway, so an alert loop cannot run up a bill.
+# A limit for the whole gateway, so an alert loop cannot run up a bill.
 limits:
-  max_per_hour: 30
   max_per_day: 100
 
-# Every incoming message is deleted from the modem after it is read, so this
-# archive and the log are the only copies that survive. Leave empty to disable.
+# A directory for a copy of every message, one JSON object per line in
+# inbox.jsonl and outbox.jsonl. An incoming message is deleted from the modem
+# after it is read, so this archive and the log are the only copies. Not set
+# by default, which means no archive.
 archive_path: /var/lib/retrosms/archive
 
 server:

@@ -21,7 +21,7 @@ def test_window_forgets_old_events():
 
 
 def test_client_budget_is_per_client():
-    config = make_config(limits={"max_per_hour": 100, "max_per_day": 100})
+    config = make_config(limits={"max_per_day": 100})
     limiter = Limiter(config)
     alertmanager = client_named(config, "alertmanager")
     openhab = client_named(config, "openhab")
@@ -33,19 +33,19 @@ def test_client_budget_is_per_client():
     assert limiter.check(openhab, now=0) is None
 
 
-def test_global_hourly_cap_stops_everyone():
-    config = make_config(limits={"max_per_hour": 2, "max_per_day": 100})
+def test_the_daily_cap_stops_everyone():
+    config = make_config(limits={"max_per_day": 2})
     limiter = Limiter(config)
     alertmanager = client_named(config, "alertmanager")
     openhab = client_named(config, "openhab")
 
     assert limiter.check(alertmanager, now=0) is None
     assert limiter.check(openhab, now=0) is None
-    assert limiter.check(openhab, now=0) == "global_hour"
+    assert limiter.check(openhab, now=0) == "global_day"
 
 
 def test_a_refused_request_consumes_nothing():
-    config = make_config(limits={"max_per_hour": 3, "max_per_day": 100})
+    config = make_config(limits={"max_per_day": 3})
     limiter = Limiter(config)
     openhab = client_named(config, "openhab")
 
@@ -53,22 +53,22 @@ def test_a_refused_request_consumes_nothing():
     # three and must leave the budget untouched, so a single-recipient send
     # still succeeds afterwards.
     assert limiter.check(openhab, count=2, now=0) is None
-    assert limiter.check(openhab, count=2, now=0) == "global_hour"
+    assert limiter.check(openhab, count=2, now=0) == "global_day"
     assert limiter.check(openhab, count=1, now=0) is None
 
 
 def test_budgets_recover_with_time():
-    config = make_config(limits={"max_per_hour": 1, "max_per_day": 100})
+    config = make_config(limits={"max_per_day": 1})
     limiter = Limiter(config)
     openhab = client_named(config, "openhab")
 
     assert limiter.check(openhab, now=0) is None
-    assert limiter.check(openhab, now=10) == "global_hour"
-    assert limiter.check(openhab, now=3601) is None
+    assert limiter.check(openhab, now=10) == "global_day"
+    assert limiter.check(openhab, now=86401) is None
 
 
 def test_the_limiter_refunds_only_what_was_spent():
-    config = make_config(limits={"max_per_hour": 2, "max_per_day": 10})
+    config = make_config(limits={"max_per_day": 2})
     limiter = Limiter(config)
     client = config.clients[0]
 
@@ -77,7 +77,7 @@ def test_the_limiter_refunds_only_what_was_spent():
     limiter.refund(client)  # nothing left to give back; must not go negative
     assert limiter.check(client, now=0) is None
     assert limiter.check(client, now=0) is None
-    assert limiter.check(client, now=0) == "global_hour"
+    assert limiter.check(client, now=0) == "global_day"
 
 
 def test_an_unknown_client_is_refused_rather_than_unlimited():

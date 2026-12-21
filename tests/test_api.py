@@ -79,7 +79,7 @@ def test_send_failure_is_502():
 
 
 def test_rate_limit_eventually_refuses():
-    config = make_config(limits={"max_per_hour": 3, "max_per_day": 10})
+    config = make_config(limits={"max_per_day": 3})
     worker = FakeWorker()
     app = create_app(config, worker, Limiter(config))
     http = app.test_client()
@@ -170,7 +170,7 @@ def test_a_malformed_alertmanager_payload_sends_nothing(client, worker, body):
 
 
 def test_a_failed_send_refunds_the_budget():
-    config = make_config(limits={"max_per_hour": 3, "max_per_day": 3})
+    config = make_config(limits={"max_per_day": 3})
     worker = FakeWorker(failure=ModemUnavailable("modem is down"))
     http = create_app(config, worker, Limiter(config)).test_client()
 
@@ -187,7 +187,7 @@ def test_a_failed_send_refunds_the_budget():
 
 
 def test_a_send_that_timed_out_while_running_is_504_and_not_refunded():
-    config = make_config(limits={"max_per_hour": 2, "max_per_day": 10})
+    config = make_config(limits={"max_per_day": 2})
     worker = FakeWorker(failure=ModemTimeout("the modem is still working"))
     http = create_app(config, worker, Limiter(config)).test_client()
 

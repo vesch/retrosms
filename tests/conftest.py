@@ -38,7 +38,7 @@ def make_config(**overrides) -> Config:
                 "max_per_hour": 5,
             },
         ],
-        "limits": {"max_per_hour": 50, "max_per_day": 100},
+        "limits": {"max_per_day": 50},
     }
     raw.update(overrides)
     return Config.from_mapping(raw)

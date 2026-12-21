@@ -49,7 +49,6 @@ class Config:
     connection: str
     groups: Mapping[str, tuple[str, ...]]
     clients: tuple[Client, ...]
-    max_per_hour: int
     max_per_day: int
     receive_interval: float
     send_timeout: float
@@ -148,7 +147,6 @@ class Config:
             connection=str(modem.get("connection") or "at115200"),
             groups=groups,
             clients=tuple(clients),
-            max_per_hour=_positive(limits.get("max_per_hour", 30), "limits.max_per_hour"),
             max_per_day=_positive(limits.get("max_per_day", 100), "limits.max_per_day"),
             receive_interval=_seconds(
                 modem.get("receive_interval", 5.0), "modem.receive_interval"

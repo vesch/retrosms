@@ -6,8 +6,8 @@ ARG PYTHON_VERSION=3.15
 
 FROM python:${PYTHON_VERSION}-alpine AS gammu-builder
 
-# Keep in lockstep with python-gammu in requirements.txt. The checksum is in
-# the release list at https://github.com/gammu/gammu/releases/tag/${GAMMU_VERSION}
+# Change together with PYTHON_GAMMU_VERSION below. The checksum is in the
+# release list at https://github.com/gammu/gammu/releases/tag/${GAMMU_VERSION}
 ARG GAMMU_VERSION=1.44.1
 ARG GAMMU_SHA256=59876301ed7556c909b656b09c07d9d43ef167eba1ae976175710024188f053d
 
@@ -36,24 +36,30 @@ RUN cmake -G Ninja -B build \
 
 FROM python:${PYTHON_VERSION}-alpine AS base
 
+# Compiled against the libGammu built above, so change the two together.
+ARG PYTHON_GAMMU_VERSION=3.4.1
+
 RUN apk add --no-cache pkgconfig libusb gettext curl
 
 COPY --from=gammu-builder /gammu-install/bin/ /usr/bin/
 COPY --from=gammu-builder /gammu-install/lib/ /usr/lib/
 COPY --from=gammu-builder /gammu-install/include/ /usr/include/
 
+RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
+    && pip install --no-cache-dir python-gammu==${PYTHON_GAMMU_VERSION} \
+    && apk del .build-deps
+
+WORKDIR /app
+
 
 # Not shipped. This stage runs the tests against the same libGammu the final
 # image carries, and the build fails if a test fails.
 FROM base AS test
 
-WORKDIR /app
 COPY requirements.txt requirements-dev.txt ./
-RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
-    && pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt \
-    && apk del .build-deps
+RUN pip install --no-cache-dir -r requirements-dev.txt
 
-COPY pytest.ini .
+COPY pytest.ini config.example.yaml ./
 COPY retrosms/ /app/retrosms/
 COPY tests/ /app/tests/
 RUN python -m pytest -q
@@ -70,11 +76,8 @@ LABEL org.opencontainers.image.title="retrosms" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${IMAGE_REVISION}"
 
-WORKDIR /app
 COPY requirements.txt .
-RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
-    && pip install --no-cache-dir -r requirements.txt \
-    && apk del .build-deps
+RUN pip install --no-cache-dir -r requirements.txt
 
 # COPY keeps the file modes of the checkout, which a strict umask may have
 # closed to the non-root user below.
