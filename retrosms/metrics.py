@@ -1,8 +1,7 @@
 """Prometheus metrics.
 
-The gateway's own silence is indistinguishable from health — the failure mode
-that this whole channel exists to cover — so the interesting series are the
-ones that keep moving: signal, registration, and a weekly test message.
+A gateway that sends nothing looks the same whether it is healthy or broken.
+Signal and registration change all the time, so watch those.
 """
 
 from __future__ import annotations

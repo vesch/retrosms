@@ -3,14 +3,11 @@
 Derived from sms-gammu-gateway by pajikos and contributors (Apache-2.0), via
 the maintained fork https://github.com/bnutzer/sms-gammu-gateway. See NOTICE.
 
-One deliberate difference from upstream. Upstream's ``retrieveAllSms`` loops
-``while collected < SIMUsed + PhoneUsed + TemplatesUsed``, taking the counters
-from ``GetSMSStatus`` as the number of messages it will be able to walk. Those
-counters do not reliably match what ``GetNextSMS`` yields — ``TemplatesUsed``
-is not even in folder 0 — so the loop either raises ``ERR_EMPTY`` out of the
-caller or, if the counters are too low, stops early and leaves messages in the
-modem. Our modem holds 20 messages and silently stops receiving once full, so
-we walk until gammu itself says the folder is exhausted.
+One difference from upstream. Upstream's ``retrieveAllSms`` reads as many
+messages as the ``GetSMSStatus`` counters promise. The counters do not always
+match what ``GetNextSMS`` returns, so that loop can raise ``ERR_EMPTY`` or stop
+early and leave messages in the modem. Here the loop reads until gammu says
+the folder is empty.
 """
 
 from __future__ import annotations
@@ -82,8 +79,8 @@ def delete_sms(machine, sms: dict) -> None:
 def encode_sms(text: str, number: str) -> list[dict]:
     """Split ``text`` into ready-to-send parts addressed to ``number``.
 
-    Cyrillic forces UCS-2, which costs 70 characters per part against 160 for
-    plain GSM-7, so the split is left to gammu rather than guessed.
+    Non-ASCII text is sent as UCS-2, which holds 70 characters per part
+    against 160 for GSM-7. gammu does the split.
     """
     smsinfo = {
         "Class": -1,

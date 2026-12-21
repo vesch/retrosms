@@ -1,15 +1,15 @@
-# Example configuration. The real one lives in the compose project and is
-# mounted at /etc/retrosms/config.yaml (RETROSMS_CONFIG).
+# Example configuration. The gateway reads /etc/retrosms/config.yaml, or the
+# file named by RETROSMS_CONFIG.
 #
-# A token hash is produced with:
+# Make a token and its hash with:
+#     TOKEN=$(openssl rand -hex 32)
 #     printf '%s' "$TOKEN" | sha256sum
-# The plain token goes to the client (Alertmanager, openHAB); only the hash
-# belongs here.
+# The plain token goes to the client; only the hash belongs here.
 
 modem:
-  # Pass the by-id path, never /dev/ttyUSBn: the numbers depend on the order
-  # devices were plugged in. The E352b exposes AT on if00 and if03 (PCUI);
-  # if02 is the diagnostic port and does not answer AT.
+  # Use the by-id path, never /dev/ttyUSBn: those numbers depend on the order
+  # devices were plugged in. A modem often has several ports and not all of
+  # them answer AT commands; on the Huawei E352b it is if00 and if03.
   device: /dev/serial/by-id/usb-HUAWEI_HUAWEI_Mobile-if03-port0
   connection: at115200
   # The PIN must be QUOTED, and the gateway refuses to start otherwise: an

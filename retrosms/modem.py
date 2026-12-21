@@ -6,8 +6,9 @@ state machine: request threads hand it work and wait for the result, which is
 what lets the API promise that 200 means "the modem accepted it", not "it is
 queued somewhere".
 
-Between jobs the same thread drains modem memory. That is not optional: the
-E352b holds 20 messages and silently stops receiving once full.
+Between jobs the same thread empties modem memory, because a modem stops
+receiving when its memory is full. Some hold very little: the Huawei E352b
+stores 20 messages.
 """
 
 from __future__ import annotations
@@ -144,9 +145,9 @@ class ModemWorker(threading.Thread):
 
                 now = time.monotonic()
                 if now >= next_poll:
-                    # Checked on every pass, not only when the queue happens to
-                    # be empty: otherwise steady request pressure would starve
-                    # the sweep and let modem memory fill to its 20 messages.
+                    # Checked on every pass, not only when the queue is empty:
+                    # otherwise a steady flow of requests would delay the
+                    # sweep until modem memory filled up.
                     self._poll_inbox()
                     self._measure()
                     next_poll = time.monotonic() + self._config.receive_interval
@@ -252,27 +253,16 @@ class ModemWorker(threading.Thread):
             raise
 
     def _enable_incoming(self, machine) -> None:
-        """Let gammu set CNMI and CPMS on this connection.
+        """Make the modem store incoming messages instead of pushing them out.
 
-        The modem forgets both over a power cycle, and the wrong CNMI loses
-        messages: with ``mt=2`` an arriving message is pushed at a serial port
-        and, if nobody is listening, gone. python-gammu exposes no raw AT, but
-        it does not need to. Enabling incoming-SMS notification makes gammu's
-        AT driver select the SMS memories (``AT+CPMS``) and then issue
-        ``AT+CNMI``, preferring procedure 1 — "store message and send where it
-        is stored", i.e. the ``mt=1`` we want — and explicitly refusing 0.
+        A modem forgets this setting when it loses power. With the wrong one
+        (``AT+CNMI`` with ``mt=2``) a message is written to the serial port
+        and lost if nobody is reading. ``SetIncomingSMS`` makes gammu choose
+        the SMS memory and set ``mt=1``: store the message, then notify.
 
-        Our E352b advertises ``+CNMI: (0-2),(0-3),(0,2),(0-2),(0,1)``, so gammu
-        settles on ``2,1,...``, which is what the modem already reported when
-        asked directly.
-
-        The sweep stays the guarantee: ``mt=1`` means the message is in memory
-        whether or not anybody reads the notification. This call only gets the
-        storage routing right, so a modem that refuses it still works.
-
-        If auto-selection ever picks badly, gammu takes an explicit override --
-        ``atgen_setcnmi = m,mt,bm,ds,bfr`` in a gammu config file — which
-        would mean swapping SetConfig() for a config file.
+        The sweep reads the memory, so a modem that refuses this call still
+        works. If gammu picks a bad mode, ``atgen_setcnmi`` in a gammu config
+        file overrides it.
         """
         try:
             machine.SetIncomingSMS(True)

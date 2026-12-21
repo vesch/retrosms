@@ -8,39 +8,39 @@ Developed against a Huawei E352b — a 3G stick whose board reports itself as an
 E303s-2. Any modem gammu supports should work, but that is the only one it has
 been run against.
 
-The modem is driven through [gammu](https://wammu.eu/gammu/), a library that
-speaks AT commands to phones and modems, and its Python binding python-gammu.
-Alpine ships no current libGammu, so the image builds it from a release
-tarball.
+Built on [gammu](https://wammu.eu/gammu/) and its Python binding python-gammu.
 
 ## How it works
 
-One thread owns the gammu connection, because a gammu connection cannot be
-shared between threads and a serial modem holds one conversation at a time.
-Request threads hand work to it and wait for the answer, so **200 means the
-modem accepted the message** — not that it was queued. Anything else is a 5xx,
-which Alertmanager retries by itself.
+One thread owns the gammu connection, because it cannot be shared between
+threads and a serial modem holds one conversation at a time. Request threads
+hand work to it and wait for the answer, so **200 means the modem accepted the
+message** — not that it was queued. Anything else is a 5xx, which Alertmanager
+retries by itself.
 
-Between jobs that same thread drains modem memory. This is not housekeeping:
-the Huawei E352b stores 20 messages and silently stops receiving once full, so
-every message is logged, archived and then deleted.
+Between jobs that same thread empties modem memory, because a modem stops
+receiving when its memory is full, and some hold very little: the Huawei E352b
+stores 20 messages. Every incoming message is logged, archived and then
+deleted.
 
 ## API
 
 All sending endpoints take `Authorization: Bearer <token>` and address a
 *group*, never a number. Phone numbers live in the gateway's configuration and
-clients never learn them.
+clients never learn them. There is no endpoint that accepts a number, so a
+stolen token reaches the groups that token is allowed and nowhere else.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /message/<group>` | `{"text": "..."}` — any client that speaks JSON |
 | `POST /alertmanager/<group>` | Alertmanager's own webhook payload |
-| `GET /healthz` | Signal and registration, refreshed from the modem |
+| `GET /healthz` | Signal and registration, measured after every inbox sweep |
 | `GET /metrics` | Prometheus exposition |
 
-Responses: `200` sent, `400` empty text, `401` bad token, `403` group not
-allowed for this client, `404` unknown group, `413` text too long, `429` rate
-limited, `502` the modem refused it, `503` no usable modem.
+Responses: `200` sent, `400` bad body or empty text, `401` bad token, `403`
+group not allowed for this client, `404` unknown group, `413` text too long,
+`429` rate limited, `502` the modem refused it, `503` no usable modem, `504`
+the modem did not finish in time and the message may still go out.
 
 Nothing beyond that is required of a client — a shell script is enough:
 
@@ -63,17 +63,39 @@ sendHttpPostRequest(url, "application/json", '{"text":"Water on the bathroom flo
 In JS scripting build a real Java `HashMap`; a JS object literal may not
 convert.
 
-## Configuration
-
-See `config.example.yaml`. Mounted at `/etc/retrosms/config.yaml`, or point
-`RETROSMS_CONFIG` elsewhere. Tokens are stored as SHA-256 hashes:
+## Running
 
 ```sh
+DEVICE=/dev/serial/by-id/usb-HUAWEI_HUAWEI_Mobile-if03-port0
+
+docker run -d --name retrosms \
+    --device "$DEVICE" \
+    --group-add "$(stat -L -c %g "$DEVICE")" \
+    --read-only --cap-drop ALL \
+    -v "$PWD/config.yaml:/etc/retrosms/config.yaml:ro" \
+    -v retrosms-archive:/var/lib/retrosms \
+    -p 5000:5000 \
+    ghcr.io/vesch/retrosms:main
+```
+
+`--group-add` gives the container the group that owns the serial device. To
+build the image yourself: `docker build -t retrosms .`
+
+## Configuration
+
+See `config.example.yaml`. The gateway reads `/etc/retrosms/config.yaml`, or
+the file named by `RETROSMS_CONFIG`. Tokens are stored as SHA-256 hashes. To
+make a token and its hash:
+
+```sh
+TOKEN=$(openssl rand -hex 32)
 printf '%s' "$TOKEN" | sha256sum
 ```
 
-The gateway refuses to start with no clients, a client allowed no groups, a
-number that is not in international form, or a token that is not a hash.
+The gateway refuses to start on a configuration that cannot work: no clients
+defined at all, a client whose `groups` list is empty or names a group that
+does not exist, a recipient number not in international form, or a token stored
+as anything but a SHA-256 hash.
 
 ## Running the tests
 

@@ -30,9 +30,9 @@ jobs:
       - name: Run the tests without gammu
         run: python -m pytest -q
 
-      - name: Check that the gammu tests really did skip
-        # A silent skip is how this job would start passing vacuously if the
-        # import guard in the tests ever broke open.
+      - name: Check that the gammu tests were skipped, not lost
+        # If they stopped being collected at all, the step above would still
+        # pass.
         run: python -m pytest -q -rs | grep -q 'skipped'
 
   image:
