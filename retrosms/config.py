@@ -47,7 +47,6 @@ class Client:
 class Config:
     device: str
     connection: str
-    pin: str | None
     groups: Mapping[str, tuple[str, ...]]
     clients: tuple[Client, ...]
     max_per_hour: int
@@ -147,7 +146,6 @@ class Config:
         config = cls(
             device=os.getenv("RETROSMS_DEVICE") or str(modem.get("device") or ""),
             connection=str(modem.get("connection") or "at115200"),
-            pin=_pin(modem.get("pin")),
             groups=groups,
             clients=tuple(clients),
             max_per_hour=_positive(limits.get("max_per_hour", 30), "limits.max_per_hour"),
@@ -192,29 +190,3 @@ def _seconds(value, what: str) -> float:
     if number <= 0:
         raise ConfigError(f"{what} must be positive")
     return number
-
-
-def _pin(configured) -> str | None:
-    """Return the SIM PIN, refusing anything YAML may have mangled.
-
-    An unquoted ``pin: 0123`` is resolved by YAML as octal and arrives here as
-    the integer 83. Offering that to the SIM burns one of three attempts, and
-    the reconnect loop would burn the rest within seconds, PUK-locking the card
-    for good. So the PIN must be a quoted string of digits, and nothing else.
-    """
-    from_env = os.getenv("RETROSMS_PIN")
-    if from_env:
-        pin = from_env
-    elif configured is None:
-        return None
-    elif isinstance(configured, str):
-        pin = configured
-    else:
-        raise ConfigError(
-            "modem.pin must be quoted in YAML (pin: \"0123\"): unquoted, a leading "
-            "zero makes YAML read it as a number and the wrong PIN would reach the SIM"
-        )
-
-    if not pin.isdigit():
-        raise ConfigError("modem.pin must contain digits only")
-    return pin

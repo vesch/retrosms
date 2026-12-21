@@ -12,10 +12,6 @@ modem:
   # them answer AT commands; on the Huawei E352b it is if00 and if03.
   device: /dev/serial/by-id/usb-HUAWEI_HUAWEI_Mobile-if03-port0
   connection: at115200
-  # The PIN must be QUOTED, and the gateway refuses to start otherwise: an
-  # unquoted 0123 is read by YAML as octal and becomes 83, which the SIM would
-  # reject — and three rejections PUK-lock the card for good.
-  # pin: "0123"              # or RETROSMS_PIN; omit when the SIM has no PIN
   receive_interval: 5.0      # seconds between inbox sweeps
   send_timeout: 60.0         # how long an HTTP request waits for the modem
 

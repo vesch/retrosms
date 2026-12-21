@@ -58,7 +58,6 @@ class ModemWorker(threading.Thread):
         self._machine = None
         self._backoff = _RECONNECT_MIN
         self._last_error: str | None = None
-        self._pin_refused = False
         self._handled: OrderedDict[str, None] = OrderedDict()
         self._health: dict | None = None
 
@@ -200,7 +199,11 @@ class ModemWorker(threading.Thread):
             )
             machine.Init()
             if machine.GetSecurityStatus() == "PIN":
-                self._enter_pin(machine)
+                # Entering a PIN is not supported: three wrong attempts lock
+                # the SIM, and a retry loop is a bad place to take that risk.
+                raise ModemUnavailable(
+                    "the SIM asks for a PIN; turn the PIN request off on the SIM"
+                )
             self._enable_incoming(machine)
         except Exception as exc:  # noqa: BLE001 - every failure means "retry"
             # Closed explicitly rather than trusting the deallocator: a device
@@ -226,31 +229,6 @@ class ModemWorker(threading.Thread):
         metrics.modem_connected.set(1)
         log.info("modem ready on %s", self._config.device)
         return True
-
-    def _enter_pin(self, machine) -> None:
-        """Offer the configured PIN once, and never a second time.
-
-        Three wrong PINs PUK-lock the SIM permanently, and the reconnect loop
-        would spend all three inside six seconds. So one rejection disables
-        PIN entry for the rest of the run: better a gateway that stays down
-        and says why than a SIM that has to be replaced.
-        """
-        if not self._config.pin:
-            raise ModemUnavailable("the SIM asks for a PIN and none is configured")
-        if self._pin_refused:
-            raise ModemUnavailable(
-                "the configured PIN was refused once; not offering it again"
-            )
-        try:
-            machine.EnterSecurityCode("PIN", self._config.pin)
-        except Exception:
-            self._pin_refused = True
-            log.error(
-                "the SIM refused the configured PIN. It will not be tried again in "
-                "this run, so that the remaining attempts are not spent down to a "
-                "PUK lock. Fix the configuration and restart."
-            )
-            raise
 
     def _enable_incoming(self, machine) -> None:
         """Make the modem store incoming messages instead of pushing them out.

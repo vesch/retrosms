@@ -8,6 +8,8 @@ Developed against a Huawei E352b — a 3G stick whose board reports itself as an
 E303s-2. Any modem gammu supports should work, but that is the only one it has
 been run against.
 
+The SIM must not ask for a PIN: turn the PIN request off in a phone first.
+
 Built on [gammu](https://wammu.eu/gammu/) and its Python binding python-gammu.
 
 ## How it works

@@ -94,29 +94,6 @@ def with_modem(**modem) -> dict:
     return {**BASE, "modem": {**BASE["modem"], **modem}}
 
 
-# -- the PIN: a wrong one can lock the SIM for good ---------------------------
-
-
-def test_an_unquoted_pin_is_refused_rather_than_sent_to_the_sim():
-    # YAML reads an unquoted 0123 as octal 83. Three wrong PINs lock the SIM,
-    # and the reconnect loop would spend all three within seconds.
-    with pytest.raises(ConfigError, match="quoted"):
-        Config.from_mapping(with_modem(pin=83))
-
-
-def test_a_quoted_pin_keeps_its_leading_zero():
-    assert Config.from_mapping(with_modem(pin="0123")).pin == "0123"
-
-
-def test_a_pin_with_non_digits_is_refused():
-    with pytest.raises(ConfigError, match="digits"):
-        Config.from_mapping(with_modem(pin="12a4"))
-
-
-def test_no_pin_is_fine():
-    assert Config.from_mapping(BASE).pin is None
-
-
 # -- values that would quietly disable the gateway ----------------------------
 
 
