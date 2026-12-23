@@ -36,7 +36,10 @@ This applies to the README, comments, docstrings and commit messages.
   hosts use the `.example` domain.
 - No references to private plans, hosts or other repositories.
 
-## Commits
+## Commits and branches
 
-Work on `main`. One topic per commit, with a body that says why. Commits are
-signed.
+- Do not commit to `main`. Branch from it and open a pull request.
+- One topic per pull request. CI must pass before the merge.
+- A pull request is squashed into one commit on `main`. Its title becomes the
+  subject: a short imperative sentence with a capital letter and no period,
+  like "Drop PIN support". Its description becomes the body and says why.
