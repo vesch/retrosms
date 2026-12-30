@@ -2,8 +2,8 @@
 
 Alertmanager posts JSON and cannot format text itself, so the text is built
 here: by the template of the group, or in the built-in format when the group
-has none. The default limit is three parts of non-ASCII text, which goes out
-as UCS-2 at 70 characters per part.
+has none. The default limit is three parts of non-ASCII text. That goes out
+as UCS-2, and a part of a split message holds 67 characters of it.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 log = logging.getLogger(__name__)
 
-DEFAULT_LIMIT = 210
+DEFAULT_LIMIT = 201
 
 # A label or annotation that an alert lacks renders as nothing. The block
 # options keep the line breaks of the tags out of the message.

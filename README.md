@@ -59,9 +59,9 @@ alert_templates:
     {% endfor %}
 ```
 
-A message is cut at 210 characters. Non-ASCII text goes out at 70 characters
-a part, so that is three parts. When a template fails or gives no text, the
-message goes out in the built-in format.
+A message is cut at 201 characters. That is three parts of non-ASCII text, or
+two of ASCII. When a template fails or gives no text, the message goes out in
+the built-in format.
 
 Nothing beyond that is required of a client — a shell script is enough:
 
