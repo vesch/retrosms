@@ -57,7 +57,7 @@ def test_a_long_list_is_cut_and_counted():
     text = render(payload)
 
     assert text.startswith("[FIRING 10]")
-    assert len(text) <= 210
+    assert len(text) <= DEFAULT_LIMIT
     assert "(+" in text
 
 
@@ -65,7 +65,7 @@ def test_the_header_counts_all_alerts_even_when_cut():
     payload = {"status": "firing", "alerts": [alert("A" * 300)]}
     text = render(payload)
     assert text.startswith("[FIRING 1]")
-    assert len(text) <= 210
+    assert len(text) <= DEFAULT_LIMIT
 
 
 # -- a template of the group's own ------------------------------------------

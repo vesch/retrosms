@@ -79,8 +79,10 @@ def delete_sms(machine, sms: dict) -> None:
 def encode_sms(text: str, number: str) -> list[dict]:
     """Split ``text`` into ready-to-send parts addressed to ``number``.
 
-    Non-ASCII text is sent as UCS-2, which holds 70 characters per part
-    against 160 for GSM-7. gammu does the split.
+    Non-ASCII text is sent as UCS-2. One part holds 70 characters of it
+    against 160 for GSM-7. A split message holds fewer in each part, 67
+    against 153, because each part also says where it belongs. gammu does
+    the split.
     """
     smsinfo = {
         "Class": -1,
