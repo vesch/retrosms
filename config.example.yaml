@@ -42,6 +42,17 @@ clients:
     groups: [admin, home]
     max_per_hour: 10
 
+# The text of an Alertmanager message, for a group that needs its own. Each
+# is a Jinja template that gets the notification as Alertmanager sent it:
+# status, alerts, commonLabels and the rest. A group not named here gets the
+# built-in format: "[FIRING 1] Leak bath: water on the floor". Not set by
+# default.
+alert_templates:
+  home: |
+    {% for alert in alerts %}
+    {{ 'Over: ' if alert.status == 'resolved' }}{{ alert.annotations.summary or alert.labels.alertname }}
+    {% endfor %}
+
 # A limit for the whole gateway, so an alert loop cannot run up a bill.
 limits:
   max_per_day: 100

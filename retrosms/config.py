@@ -16,6 +16,8 @@ from typing import Mapping
 
 import yaml
 
+from . import alerts
+
 #: Numbers are required in international form; the modem is given them verbatim.
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -49,6 +51,7 @@ class Config:
     connection: str
     groups: Mapping[str, tuple[str, ...]]
     clients: tuple[Client, ...]
+    alert_templates: Mapping[str, alerts.Template]
     max_per_day: int
     receive_interval: float
     send_timeout: float
@@ -138,6 +141,17 @@ class Config:
         if not clients:
             raise ConfigError("no clients configured; the gateway would accept nobody")
 
+        templates = {}
+        for group, source in _section(raw, "alert_templates").items():
+            if group not in groups:
+                raise ConfigError(f"alert_templates refers to unknown group {group!r}")
+            if not isinstance(source, str) or not source.strip():
+                raise ConfigError(f"alert_templates: the template of {group!r} must be text")
+            try:
+                templates[group] = alerts.compile_template(source)
+            except ValueError as exc:
+                raise ConfigError(f"alert_templates: group {group!r}: {exc}") from None
+
         names = [client.name for client in clients]
         if len(set(names)) != len(names):
             raise ConfigError("client names must be unique")
@@ -147,6 +161,7 @@ class Config:
             connection=str(modem.get("connection") or "at115200"),
             groups=groups,
             clients=tuple(clients),
+            alert_templates=templates,
             max_per_day=_positive(limits.get("max_per_day", 100), "limits.max_per_day"),
             receive_interval=_seconds(
                 modem.get("receive_interval", 5.0), "modem.receive_interval"

@@ -106,6 +106,22 @@ def test_alertmanager_payload_is_rendered(client, worker):
     assert worker.sent[0][1] == "[FIRING 1] Leak bath: water"
 
 
+def test_a_group_with_a_template_gets_its_own_text():
+    config = make_config(alert_templates={"home": "{{ alerts[0].annotations.summary }}"})
+    worker = FakeWorker()
+    client = create_app(config, worker, Limiter(config)).test_client()
+    payload = {
+        "status": "firing",
+        "alerts": [{"labels": {"alertname": "Leak"}, "annotations": {"summary": "water"}}],
+    }
+
+    for group in ("home", "admin"):
+        response = client.post(f"/alertmanager/{group}", json=payload, headers=auth(OTHER_TOKEN))
+        assert response.status_code == 200
+
+    assert [text for _, text in worker.sent] == ["water", "[FIRING 1] Leak: water"]
+
+
 def test_healthz_reports_the_modem(client):
     response = client.get("/healthz")
     assert response.status_code == 200
