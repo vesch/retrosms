@@ -118,7 +118,7 @@ def create_app(config, worker, limiter) -> Flask:
             # and go out as a real, paid SMS.
             return bad_payload("a JSON object from Alertmanager is required")
         try:
-            text = alerts.render(payload)
+            text = alerts.render(payload, config.alert_templates.get(group))
         except ValueError as exc:
             return bad_payload(f"not an Alertmanager payload: {exc}")
         return deliver(group, text)

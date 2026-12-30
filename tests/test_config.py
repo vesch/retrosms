@@ -144,3 +144,30 @@ def test_the_example_configuration_loads():
     example = Path(__file__).parent.parent / "config.example.yaml"
     config = Config.load(str(example))
     assert config.clients and config.groups
+
+
+# -- alert templates ---------------------------------------------------------
+
+
+def test_a_group_can_have_an_alert_template():
+    config = Config.from_mapping({**BASE, "alert_templates": {"admin": "{{ status }}"}})
+    assert set(config.alert_templates) == {"admin"}
+
+
+def test_no_alert_templates_is_the_default():
+    assert Config.from_mapping(BASE).alert_templates == {}
+
+
+@pytest.mark.parametrize(
+    "templates, message",
+    [
+        ({"nope": "{{ status }}"}, "unknown group"),
+        ({"admin": "{% if %}"}, "line 1"),
+        ({"admin": ["{{ status }}"]}, "must be text"),
+        ({"admin": "  "}, "must be text"),
+        ("{{ status }}", "must be a mapping"),
+    ],
+)
+def test_a_wrong_alert_template_is_a_config_error(templates, message):
+    with pytest.raises(ConfigError, match=message):
+        Config.from_mapping({**BASE, "alert_templates": templates})

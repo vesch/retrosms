@@ -44,6 +44,25 @@ group not allowed for this client, `404` unknown group, `413` text too long,
 `429` rate limited, `502` the modem refused it, `503` no usable modem, `504`
 the modem did not finish in time and the message may still go out.
 
+The text of an Alertmanager message is built from the name of each alert, its
+`instance` and its `summary`: `[FIRING 1] Leak bath: water on the floor`. A
+group can have a text of its own, for readers who should not have to know what
+an alert is. `alert_templates` in the configuration gives a
+[Jinja](https://jinja.palletsprojects.com/templates/) template for a group.
+The template gets the notification as Alertmanager sent it:
+
+```yaml
+alert_templates:
+  home: |
+    {% for alert in alerts %}
+    {{ 'Over: ' if alert.status == 'resolved' }}{{ alert.annotations.summary or alert.labels.alertname }}
+    {% endfor %}
+```
+
+A message is cut at 210 characters. Non-ASCII text goes out at 70 characters
+a part, so that is three parts. When a template fails or gives no text, the
+message goes out in the built-in format.
+
 Nothing beyond that is required of a client — a shell script is enough:
 
 ```sh
