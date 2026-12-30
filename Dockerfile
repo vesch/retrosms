@@ -8,8 +8,8 @@ FROM python:${PYTHON_VERSION}-alpine AS gammu-builder
 
 # Change together with PYTHON_GAMMU_VERSION below. The checksum is in the
 # release list at https://github.com/gammu/gammu/releases/tag/${GAMMU_VERSION}
-ARG GAMMU_VERSION=1.44.1
-ARG GAMMU_SHA256=59876301ed7556c909b656b09c07d9d43ef167eba1ae976175710024188f053d
+ARG GAMMU_VERSION=1.45.3
+ARG GAMMU_SHA256=b5c3122ee0384e4a53d7e0a569a8010737ade3b0815fd6b19a34c514ca693e1b
 
 RUN apk add --no-cache \
 	build-base cmake samurai linux-headers \
@@ -37,7 +37,9 @@ RUN cmake -G Ninja -B build \
 FROM python:${PYTHON_VERSION}-alpine AS base
 
 # Compiled against the libGammu built above, so change the two together.
-ARG PYTHON_GAMMU_VERSION=3.4.1
+# --no-binary keeps pip from taking the wheel, which carries a libGammu of its
+# own.
+ARG PYTHON_GAMMU_VERSION=3.5.2
 
 RUN apk add --no-cache pkgconfig libusb gettext curl
 
@@ -46,7 +48,8 @@ COPY --from=gammu-builder /gammu-install/lib/ /usr/lib/
 COPY --from=gammu-builder /gammu-install/include/ /usr/include/
 
 RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
-    && pip install --no-cache-dir python-gammu==${PYTHON_GAMMU_VERSION} \
+    && pip install --no-cache-dir --no-binary python-gammu \
+        python-gammu==${PYTHON_GAMMU_VERSION} \
     && apk del .build-deps
 
 WORKDIR /app
